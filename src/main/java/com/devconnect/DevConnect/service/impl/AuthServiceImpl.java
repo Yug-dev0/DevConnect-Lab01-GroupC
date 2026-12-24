@@ -5,16 +5,20 @@ import com.devconnect.DevConnect.dto.auth.LoginRequestDTO;
 import com.devconnect.DevConnect.dto.auth.RegisterRequestDTO;
 import com.devconnect.DevConnect.exception.DuplicateResourceException;
 import com.devconnect.DevConnect.exception.EmailAlreadyExistsException;
+import com.devconnect.DevConnect.exception.InvalidCredentialsException;
 import com.devconnect.DevConnect.model.Developer;
 import com.devconnect.DevConnect.model.User;
 import com.devconnect.DevConnect.model.UserRole;
 import com.devconnect.DevConnect.repository.UserRepository;
 import com.devconnect.DevConnect.service.AuthService;
 import lombok.RequiredArgsConstructor;
+import org.apache.logging.log4j.message.StringFormattedMessage;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Locale;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -52,7 +56,25 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public AuthResponseDTO login(LoginRequestDTO loginRequest) {
-        return null;
+
+        String normalizedEmail = loginRequest.getEmail().toLowerCase().trim();
+        Optional<User> userOptional = userRepository.findByEmail(normalizedEmail);
+
+        if(userOptional.isEmpty()) {
+            throw new InvalidCredentialsException();
+        }
+
+        if (!passwordEncoder.matches(loginRequest.getPassword(),
+                userOptional.get().getPasswordHash())) {
+            throw new InvalidCredentialsException();
+        }
+        User user = userOptional.get();
+
+        return AuthResponseDTO.of(user.getId(),
+                user.getEmail(),
+                user.getRole().name(),
+                "Login successful.");
     }
 }
