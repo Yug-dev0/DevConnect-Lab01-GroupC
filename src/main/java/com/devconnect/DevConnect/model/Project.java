@@ -54,8 +54,8 @@ public class Project {
     private String gitHubUrl;
 
     @ElementCollection(fetch = FetchType.LAZY)
-    @CollectionTable(name = "project_members")
-    private List<Long> memberIds;
+    @CollectionTable(name = "project_member_ids", joinColumns = @JoinColumn(name = "project_id"))
+    private List<Long> memberIds = new ArrayList<>();
 
     @PrePersist
     protected void onCreate() {

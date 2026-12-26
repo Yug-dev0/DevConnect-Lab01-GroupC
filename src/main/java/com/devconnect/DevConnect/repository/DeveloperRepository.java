@@ -1,7 +1,6 @@
 package com.devconnect.DevConnect.repository;
 
 import com.devconnect.DevConnect.model.Developer;
-import com.devconnect.DevConnect.model.Skill;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -13,63 +12,28 @@ import java.util.List;
 import java.util.Optional;
 
 @Repository
-public interface DeveloperRepository extends JpaRepository<Developer,Long> {
+public interface DeveloperRepository extends JpaRepository<Developer, Long> {
 
-
-    // ─── Methods Inherited from JpaRepository ────────────────────
-    // These are automatically available — no implementation needed:
-    //
-    // Developer save(Developer developer)        → INSERT or UPDATE
-    // Optional<Developer> findById(Long id)      → SELECT WHERE id = ?
-    // List<Developer> findAll()                  → SELECT * FROM developers
-    // Page<Developer> findAll(Pageable pageable) → paginated SELECT
-    // void deleteById(Long id)                   → DELETE WHERE id = ?
-    // boolean existsById(Long id)                → SELECT COUNT WHERE id = ?
-    // long count()                               → SELECT COUNT(*)
-    // void deleteAll()                           → DELETE all rows
-
-    // ─── Derived Query Methods ────────────────────────────────────
-    // Spring reads the method NAME and generates SQL automatically.
-    // This is called "Query Method Derivation".
-
-    // Basic paginated findAll — Spring provides this automatically via JpaRepository
-    // Page<Developer> findAll(Pageable pageable); // inherited, no need to declare
-
-    /**
-     * Derived query : SELECT * FROM developers WHERE email = ?
-     * Spring parses: findBy → WHERE, Email → email column
-     * @param email -> Email used to search for a developer
-     * @return
-     */
     Optional<Developer> findByEmail(String email);
 
+    Optional<Developer> findByEmailIgnoreCase(String email);
 
-    /**
-     * Derived query : SELECT * FROM developers WHERE phone_number = ?
-     * Spring parses: findBy → WHERE, Email → phone_number column
-     * @param phoneNumber -> Email used to search for a developer
-     * @return
-     */
     Optional<Developer> findByPhoneNumber(String phoneNumber);
 
-    /**
-     * Derived query : SELECT * FROM developers WHERE email = ? OR phone_number = ?
-     * Spring parses: findBy → WHERE, Email → phone_number column
-     * @param phoneNumber -> Email used to search for a developer
-     * @return Optional<Developer>
-     */
     Optional<Developer> findByEmailOrPhoneNumber(String email, String phoneNumber);
 
+    @Query("SELECT DISTINCT d FROM Developer d LEFT JOIN FETCH d.skills WHERE d.id = :id")
+    Optional<Developer> findByIdWithSkills(@Param("id") Long id);
 
-    @Query("SELECT DISTINCT d FROM Developer d JOIN FETCH d.skills s WHERE LOWER(s.name) = LOWER(:skill)")
+    @Query("SELECT DISTINCT d FROM Developer d LEFT JOIN FETCH d.skills s WHERE LOWER(s.name) = LOWER(:skill)")
     List<Developer> getDeveloperBySkill(@Param("skill") String skill);
 
-    @Query("SELECT DISTINCT d from Developer d JOIN FETCH d.skills WHERE d.id IN :ids ")
+    @Query("SELECT DISTINCT d FROM Developer d LEFT JOIN FETCH d.skills WHERE d.id IN :ids")
     List<Developer> getDeveloperWithSkill(@Param("ids") List<Long> ids);
 
-
-    @Query("SELECT DISTINCT d FROM Developer d JOIN FETCH d.skills s WHERE LOWER(s.name) = LOWER(:skill)")
+    @Query(
+            value = "SELECT DISTINCT d FROM Developer d JOIN d.skills s WHERE LOWER(s.name) = LOWER(:skill)",
+            countQuery = "SELECT COUNT(DISTINCT d) FROM Developer d JOIN d.skills s WHERE LOWER(s.name) = LOWER(:skill)"
+    )
     Page<Developer> getDeveloperBySkill(@Param("skill") String skill, Pageable pageable);
-
-
 }

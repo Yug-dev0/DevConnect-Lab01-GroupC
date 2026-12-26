@@ -3,10 +3,15 @@ package com.devconnect.DevConnect.service.impl;
 import com.devconnect.DevConnect.dto.PageResponseDTO;
 import com.devconnect.DevConnect.dto.developer.CreateDeveloperRequest;
 import com.devconnect.DevConnect.dto.developer.DeveloperResponseDTO;
+import com.devconnect.DevConnect.dto.developer.PatchDeveloperRequestDTO;
 import com.devconnect.DevConnect.dto.developer.UpdateDeveloperRequestDTO;
+import com.devconnect.DevConnect.exception.BadRequestException;
+import com.devconnect.DevConnect.exception.DuplicateResourceException;
 import com.devconnect.DevConnect.exception.ResourceNotFoundException;
 import com.devconnect.DevConnect.model.Developer;
+import com.devconnect.DevConnect.model.Skill;
 import com.devconnect.DevConnect.repository.DeveloperRepository;
+import com.devconnect.DevConnect.repository.SkillRepository;
 import com.devconnect.DevConnect.service.DeveloperService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -15,9 +20,9 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.*;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
@@ -25,167 +30,253 @@ import java.util.stream.Collectors;
 public class DeveloperServiceImpl implements DeveloperService {
 
     private static final int MAX_PAGE_SIZE = 100;
-    private static final int DEFALUT_PAGE_SIZE = 20;
-    private static final String DEFAULT_SORT_FIELD = "name";
-
+    private static final int DEFAULT_PAGE_SIZE = 20;
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of("id", "name", "email", "yearsOfExperience", "createdAt");
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    private static final Pattern PHONE_PATTERN = Pattern.compile("^\\+[1-9]\\d{0,2}-\\d{5,16}$");
 
     private final DeveloperRepository developerRepository;
+    private final SkillRepository skillRepository;
 
-    public DeveloperServiceImpl(DeveloperRepository developerRepository) {
+    public DeveloperServiceImpl(DeveloperRepository developerRepository, SkillRepository skillRepository) {
         this.developerRepository = developerRepository;
+        this.skillRepository = skillRepository;
     }
 
     @Override
     public PageResponseDTO<DeveloperResponseDTO> getAllDevelopers(
-            int page,int  size,String sort,String order
+            int page, int size, String sort, String order
     ) {
-
-        if(size > MAX_PAGE_SIZE) {
-            size = MAX_PAGE_SIZE;
-        }
-
-        if(size < 1) {
-            size = DEFALUT_PAGE_SIZE;
-        }
-
-        if(page < 0) {
-            page = 0;
-        }
-
-        Sort sorted;
-
-        if(order.equals("asc")) {
-            sorted = Sort.by(Sort.Direction.ASC,sort);
-        } else {
-            sorted = Sort.by(Sort.Direction.DESC,sort);
-        }
-
-        Pageable paegable = PageRequest.of(page, size, sorted);
-         Page<Developer> developerIdsPage = developerRepository.findAll(paegable);
-
-         List<Long> ids = developerIdsPage.getContent().stream().map(Developer::getId).toList();
-
-         List<Developer> developerWithSkills = developerRepository.getDeveloperWithSkill(ids);
-
-         List<DeveloperResponseDTO> developerResponse = developerWithSkills.stream().
-                 map(DeveloperResponseDTO::from).toList();
-
-         PageResponseDTO<DeveloperResponseDTO> response = new PageResponseDTO<>();
-         response.setContent(developerResponse);
-         response.setTotalElements(developerIdsPage.getTotalElements());
-         response.setPage(developerIdsPage.getNumber());
-         response.setSize(developerIdsPage.getSize());
-         response.setFirst(developerIdsPage.isFirst());
-         response.setLast(developerIdsPage.isLast());
-
-         return response;
+        Pageable pageable = buildPageable(page, size, sort, order);
+        Page<Developer> developerPage = developerRepository.findAll(pageable);
+        return toPageResponse(developerPage);
     }
 
     @Override
     public Optional<DeveloperResponseDTO> getDeveloperById(Long id) {
-        Optional<Developer> developer = developerRepository.findById(id);
-
-        // Create DeveloperResponseDTO from Developer Entity.
-        DeveloperResponseDTO developerResponseDTO = new DeveloperResponseDTO();
-
-        return Optional.of(developerResponseDTO);
+        return developerRepository.findByIdWithSkills(id).map(DeveloperResponseDTO::from);
     }
 
     @Override
     public PageResponseDTO<DeveloperResponseDTO> getDeveloperBySkill(
-            String skill,
-            int page,
-            int size,
-            String sort,
-            String order) {
-
-        if(size > MAX_PAGE_SIZE) {
-            size = MAX_PAGE_SIZE;
+            String skill, int page, int size, String sort, String order
+    ) {
+        if (skill == null || skill.isBlank()) {
+            throw new BadRequestException("Skill query parameter must not be blank");
         }
-
-        if(size < 1) {
-            size = DEFALUT_PAGE_SIZE;
-        }
-
-        if(page < 0) {
-            page = 0;
-        }
-
-        Sort sorted;
-
-        if(order.equals("asc")) {
-            sorted = Sort.by(Sort.Direction.ASC,sort);
-        } else {
-            sorted = Sort.by(Sort.Direction.DESC,sort);
-        }
-
-        Pageable paegable = PageRequest.of(page, size, sorted);
-
-        Page<Developer> devleoperPage = developerRepository.getDeveloperBySkill(skill, paegable);
-        Page<DeveloperResponseDTO> developerResponseage =
-                devleoperPage.map(DeveloperResponseDTO::from);
-
-        return PageResponseDTO.of(developerResponseage);
+        Pageable pageable = buildPageable(page, size, sort, order);
+        Page<Developer> developerPage = developerRepository.getDeveloperBySkill(skill.trim(), pageable);
+        return toPageResponse(developerPage);
     }
 
     @Override
+    @Transactional
     public DeveloperResponseDTO createDeveloper(CreateDeveloperRequest request) {
+        String normalizedEmail = request.getEmail().trim().toLowerCase();
+        String normalizedPhone = request.getPhoneNumber().trim();
 
-        if(developerRepository.findByEmailOrPhoneNumber(
-                request.getEmail(), request.getPhoneNumber()).isPresent()) {
+        if (developerRepository.findByEmailIgnoreCase(normalizedEmail).isPresent()) {
+            throw new DuplicateResourceException("Developer", "email", normalizedEmail);
+        }
+        if (developerRepository.findByPhoneNumber(normalizedPhone).isPresent()) {
+            throw new DuplicateResourceException("Developer", "phoneNumber", normalizedPhone);
+        }
+
+        Developer developer = new Developer();
+        developer.setName(request.getName().trim());
+        developer.setEmail(normalizedEmail);
+        developer.setPhoneNumber(normalizedPhone);
+        developer.setBio(request.getBio().trim());
+        developer.setCity(trimToNull(request.getCity()));
+        developer.setGithubInURL(trimToNull(request.getGithubUrl()));
+        developer.setLinkedInURL(trimToNull(request.getLinkedInUrl()));
+        developer.setYearsOfExperience(request.getYearsOfExperience().doubleValue());
+        developer.setSkills(resolveSkills(request.getSkills()));
+
+        Developer saved = developerRepository.save(developer);
+        return DeveloperResponseDTO.from(saved);
+    }
+
+    @Override
+    @Transactional
+    public DeveloperResponseDTO replaceDeveloper(Long id, UpdateDeveloperRequestDTO request) {
+        Developer developer = developerRepository.findByIdWithSkills(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Developer", "id", id));
+
+        String normalizedEmail = request.getEmail().trim().toLowerCase();
+        String normalizedPhone = request.getPhoneNumber().trim();
+
+        ensureEmailAvailable(normalizedEmail, id);
+        ensurePhoneAvailable(normalizedPhone, id);
+
+        developer.setName(request.getName().trim());
+        developer.setEmail(normalizedEmail);
+        developer.setPhoneNumber(normalizedPhone);
+        developer.setBio(request.getBio().trim());
+        developer.setCity(trimToNull(request.getCity()));
+        developer.setGithubInURL(trimToNull(request.getGithubUrl()));
+        developer.setLinkedInURL(trimToNull(request.getLinkedInUrl()));
+        developer.setYearsOfExperience(request.getYearsOfExperience());
+        developer.setSkills(resolveSkills(request.getSkills()));
+
+        Developer saved = developerRepository.save(developer);
+        return DeveloperResponseDTO.from(saved);
+    }
+
+    @Override
+    @Transactional
+    public DeveloperResponseDTO updateDeveloper(Long id, PatchDeveloperRequestDTO request) {
+        Developer developer = developerRepository.findByIdWithSkills(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Developer", "id", id));
+
+        if (request.isNameProvided()) {
+            String name = requireNonBlank(request.getName(), "name", 2, 100);
+            developer.setName(name);
+        }
+        if (request.isEmailProvided()) {
+            String email = requireNonBlank(request.getEmail(), "email", 3, 100).toLowerCase();
+            if (!EMAIL_PATTERN.matcher(email).matches()) {
+                throw new BadRequestException("Email must be a valid email address");
+            }
+            ensureEmailAvailable(email, id);
+            developer.setEmail(email);
+        }
+        if (request.isPhoneNumberProvided()) {
+            String phone = requireNonBlank(request.getPhoneNumber(), "phoneNumber", 6, 30);
+            if (!PHONE_PATTERN.matcher(phone).matches()) {
+                throw new BadRequestException("Phone number must follow +<Country Code>-<PhoneNumber> format");
+            }
+            ensurePhoneAvailable(phone, id);
+            developer.setPhoneNumber(phone);
+        }
+        if (request.isBioProvided()) {
+            String bio = requireNonBlank(request.getBio(), "bio", 1, 2000);
+            developer.setBio(bio);
+        }
+        if (request.isCityProvided()) {
+            developer.setCity(trimToNull(request.getCity()));
+        }
+        if (request.isGithubUrlProvided()) {
+            String gh = trimToNull(request.getGithubUrl());
+            if (gh != null && gh.length() > 255) {
+                throw new BadRequestException("Github URL must not exceed 255 characters");
+            }
+            developer.setGithubInURL(gh);
+        }
+        if (request.isLinkedInUrlProvided()) {
+            String li = trimToNull(request.getLinkedInUrl());
+            if (li != null && li.length() > 255) {
+                throw new BadRequestException("LinkedIn URL must not exceed 255 characters");
+            }
+            developer.setLinkedInURL(li);
+        }
+        if (request.isYearsOfExperienceProvided()) {
+            Double yoe = request.getYearsOfExperience();
+            if (yoe == null || yoe < 0 || yoe > 60) {
+                throw new BadRequestException("yearsOfExperience must be between 0 and 60");
+            }
+            developer.setYearsOfExperience(yoe);
+        }
+        if (request.isSkillsProvided()) {
+            if (request.getSkills() == null) {
+                throw new BadRequestException("skills must not be null; pass [] to clear skills");
+            }
+            developer.setSkills(resolveSkills(request.getSkills()));
+        }
+
+        Developer saved = developerRepository.save(developer);
+        return DeveloperResponseDTO.from(saved);
+    }
+
+    private Pageable buildPageable(int page, int size, String sort, String order) {
+        int safeSize = size > MAX_PAGE_SIZE ? MAX_PAGE_SIZE : (size < 1 ? DEFAULT_PAGE_SIZE : size);
+        int safePage = Math.max(page, 0);
+        String sortField = (sort != null && ALLOWED_SORT_FIELDS.contains(sort)) ? sort : "id";
+        Sort.Direction direction = "desc".equalsIgnoreCase(order) ? Sort.Direction.DESC : Sort.Direction.ASC;
+        return PageRequest.of(safePage, safeSize, Sort.by(direction, sortField));
+    }
+
+    private PageResponseDTO<DeveloperResponseDTO> toPageResponse(Page<Developer> developerPage) {
+        List<Long> ids = developerPage.getContent().stream().map(Developer::getId).toList();
+        List<DeveloperResponseDTO> content;
+        if (ids.isEmpty()) {
+            content = List.of();
+        } else {
+            Map<Long, Developer> byId = developerRepository.getDeveloperWithSkill(ids).stream()
+                    .collect(Collectors.toMap(Developer::getId, Function.identity()));
+            content = ids.stream()
+                    .map(byId::get)
+                    .filter(Objects::nonNull)
+                    .map(DeveloperResponseDTO::from)
+                    .toList();
+        }
+
+        PageResponseDTO<DeveloperResponseDTO> response = new PageResponseDTO<>();
+        response.setContent(content);
+        response.setTotalElements(developerPage.getTotalElements());
+        response.setTotalPages(developerPage.getTotalPages());
+        response.setPage(developerPage.getNumber());
+        response.setSize(developerPage.getSize());
+        response.setFirst(developerPage.isFirst());
+        response.setLast(developerPage.isLast());
+        return response;
+    }
+
+    private void ensureEmailAvailable(String normalizedEmail, Long currentId) {
+        developerRepository.findByEmailIgnoreCase(normalizedEmail)
+                .filter(existing -> !existing.getId().equals(currentId))
+                .ifPresent(existing -> {
+                    throw new DuplicateResourceException("Developer", "email", normalizedEmail);
+                });
+    }
+
+    private void ensurePhoneAvailable(String normalizedPhone, Long currentId) {
+        developerRepository.findByPhoneNumber(normalizedPhone)
+                .filter(existing -> !existing.getId().equals(currentId))
+                .ifPresent(existing -> {
+                    throw new DuplicateResourceException("Developer", "phoneNumber", normalizedPhone);
+                });
+    }
+
+    private List<Skill> resolveSkills(List<String> skillNames) {
+        if (skillNames == null || skillNames.isEmpty()) {
+            return new ArrayList<>();
+        }
+        Map<String, Skill> resolved = new LinkedHashMap<>();
+        for (String raw : skillNames) {
+            if (raw == null || raw.isBlank()) {
+                throw new BadRequestException("Skill names must not be blank");
+            }
+            String trimmed = raw.trim();
+            String key = trimmed.toLowerCase();
+            resolved.computeIfAbsent(key, k ->
+                    skillRepository.findByNameIgnoreCase(trimmed)
+                            .orElseGet(() -> {
+                                Skill created = new Skill();
+                                created.setName(trimmed);
+                                return skillRepository.save(created);
+                            })
+            );
+        }
+        return new ArrayList<>(resolved.values());
+    }
+
+    private String requireNonBlank(String value, String fieldName, int minLen, int maxLen) {
+        if (value == null || value.isBlank()) {
+            throw new BadRequestException(fieldName + " is required and must not be blank");
+        }
+        String trimmed = value.trim();
+        if (trimmed.length() < minLen || trimmed.length() > maxLen) {
+            throw new BadRequestException(fieldName + " must be between " + minLen + " and " + maxLen + " characters");
+        }
+        return trimmed;
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
             return null;
         }
-
-        Developer developer = new Developer();
-        developer.setEmail(request.getEmail());
-        developer.setPhoneNumber(request.getPhoneNumber());
-        developer.setBio(request.getBio());
-        // Set the remaining values
-
-        developerRepository.save(developer);
-
-        return new DeveloperResponseDTO();
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
-
-    @Override
-    public DeveloperResponseDTO replaceDeveloper(
-            Long id, UpdateDeveloperRequestDTO request) {
-
-        boolean isPresent = developerRepository.existsById(id);
-        if(!isPresent) {
-            throw new ResourceNotFoundException("Developer", "id", id);
-        }
-
-        Developer developer = new Developer();
-        developer.setId(id);
-        developer.setName(request.getName());
-        developer.setEmail(request.getEmail());
-        developer.setPhoneNumber(request.getPhoneNumber());
-        developer.setBio(request.getBio());
-        developer.setYearsOfExperience(request.getYearsOfExperience());
-//        developer.addSkills(request.getSkills());
-
-        Developer updatedDeveloper = developerRepository.save(developer);
-
-        return new DeveloperResponseDTO();
-    }
-
-    @Override
-    public Developer updateDeveloper(Long id, Map<String, Object> updates) {
-//        if(!developerStore.containsKey(id)) {
-//            return new Developer();
-//        }
-
-        return null;
-
-    }
-
-    public Developer updateDeveloperName(Long id, String name) {
-        return null;
-    }
-
-    public Developer updateDeveloperEmail(Long id, String email) {
-        return null;
-    }
-
 }

@@ -11,7 +11,7 @@ import java.util.List;
  * Generic wrapper for paginated API responses.
  * Hides Spring Data's Page internals from API consumers.
  *
- * @param <T> The type of content in each page (e.g., DeveloperResponse)
+ * @param <T> The type of content in each page (e.g., DeveloperResponseDTO)
  */
 @Data
 @NoArgsConstructor
@@ -26,6 +26,8 @@ public class PageResponseDTO<T> {
 
     private long totalElements;
 
+    private int totalPages;
+
     private boolean first;
 
     private boolean last;
@@ -36,9 +38,9 @@ public class PageResponseDTO<T> {
         response.page = pageData.getNumber();
         response.size = pageData.getSize();
         response.totalElements = pageData.getTotalElements();
+        response.totalPages = pageData.getTotalPages();
         response.first = pageData.isFirst();
         response.last = pageData.isLast();
         return response;
-
     }
 }

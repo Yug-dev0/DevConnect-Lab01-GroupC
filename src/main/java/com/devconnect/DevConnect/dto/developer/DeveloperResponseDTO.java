@@ -3,6 +3,7 @@ package com.devconnect.DevConnect.dto.developer;
 import com.devconnect.DevConnect.model.Developer;
 import com.devconnect.DevConnect.model.Skill;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -13,13 +14,15 @@ public class DeveloperResponseDTO {
     private String developerEmail;
     private String developerPhoneNumber;
     private String bio;
+    private String city;
     private List<String> skills;
     private String githubUrl;
     private String linkedInUrl;
     private Double yearsOfExperience;
+    private LocalDateTime createdAt;
+    private LocalDateTime updatedAt;
 
     public DeveloperResponseDTO() {
-
     }
 
     public static DeveloperResponseDTO from(Developer developer) {
@@ -29,22 +32,24 @@ public class DeveloperResponseDTO {
         dto.setDeveloperEmail(developer.getEmail());
         dto.setDeveloperPhoneNumber(developer.getPhoneNumber());
         dto.setBio(developer.getBio());
-        // Map the Set<Skill> to a List<String> of skill names
-        // The null check guards against lazy-loading scenarios where skills
-        // might not have been fetched from the database yet.
+        dto.setCity(developer.getCity());
+        dto.setGithubUrl(developer.getGithubInURL());
+        dto.setLinkedInUrl(developer.getLinkedInURL());
+        dto.setYearsOfExperience(developer.getYearsOfExperience());
+        dto.setCreatedAt(developer.getCreatedAt());
+        dto.setUpdatedAt(developer.getUpdatedAt());
         if (developer.getSkills() != null) {
             dto.skills = developer.getSkills()
                     .stream()
                     .map(Skill::getName)
+                    .distinct()
                     .sorted()
                     .collect(Collectors.toList());
         } else {
             dto.skills = List.of();
         }
-
         return dto;
     }
-
 
     public Long getDeveloperId() {
         return developerId;
@@ -86,6 +91,14 @@ public class DeveloperResponseDTO {
         this.bio = bio;
     }
 
+    public String getCity() {
+        return city;
+    }
+
+    public void setCity(String city) {
+        this.city = city;
+    }
+
     public List<String> getSkills() {
         return skills;
     }
@@ -116,5 +129,21 @@ public class DeveloperResponseDTO {
 
     public void setYearsOfExperience(Double yearsOfExperience) {
         this.yearsOfExperience = yearsOfExperience;
+    }
+
+    public LocalDateTime getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(LocalDateTime createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public LocalDateTime getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(LocalDateTime updatedAt) {
+        this.updatedAt = updatedAt;
     }
 }
